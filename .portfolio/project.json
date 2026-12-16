@@ -1,0 +1,25 @@
+{
+  "name": "Image64 Tray",
+  "tagline": "Turn screenshots into base64 text on your clipboard, ready to paste into a terminal or SSH session.",
+  "summary": "Image64 Tray watches the Windows clipboard for screenshots and converts each one to base64 automatically. Choose data URI, raw base64, or an SSH snippet that recreates the PNG on a remote host; the encoded text is copied straight to the clipboard. It keeps the newest 50 screenshots in a dark native clipboard window with previews and one-click copy. Built with Rust and Win32, it uses about 12 MB of RAM and ships with zero runtime dependencies.",
+  "status": "Released",
+  "year": "2026",
+  "role": "Solo: design, Rust and Win32, CI/CD",
+  "platforms": ["Windows 10", "Windows 11"],
+  "stack": ["Rust", "Win32", "GDI", "Win32 Clipboard API", "Inno Setup", "GitHub Actions"],
+  "icon": "icon.png",
+  "highlights": [
+    { "title": "Auto-copy on capture", "text": "Take a screenshot with Win+Shift+S and the app saves it and copies the encoded result in your chosen format: data URI, raw base64, or an SSH heredoc." },
+    { "title": "Built for SSH workflows", "text": "The SSH snippet wraps base64 in a base64 -d heredoc so pasting it into a remote terminal recreates screenshot.png on the machine." },
+    { "title": "Native clipboard history", "text": "A dark Win32 window shows the newest 50 screenshots with a scaled preview, metadata, base64 snippet cards, and one-click copy or delete." },
+    { "title": "Tiny footprint", "text": "Rust plus native Win32 at roughly 12 MB of RAM at idle: no .NET runtime, no WebView, and a 600 KB standalone executable." },
+    { "title": "Quietly out of the way", "text": "Lives in the system tray with pause capture, format switching, notification balloons, and a single-instance guard." }
+  ],
+  "screenshots": [
+    { "src": "screenshots/clipboard-window.png", "alt": "The Image64 Tray clipboard window on Windows showing a screenshot preview above a base64 snippet card", "caption": "The clipboard window: screenshot preview, auto-copy format selector, and base64 history." }
+  ],
+  "links": [
+    { "label": "Download", "url": "https://github.com/duhbinci/image64/releases/latest", "primary": true },
+    { "label": "Source", "url": "https://github.com/duhbinci/image64" }
+  ]
+}
