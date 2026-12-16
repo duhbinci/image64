@@ -36,7 +36,7 @@ cargo run --release
 The standalone exe is produced at `target\release\image64-tray.exe`.
 
 Each successful build of `master` automatically publishes a [GitHub release](../../releases) with
-`Image64Tray-Setup.exe` (installer, no admin rights needed) and the standalone `Image64Tray-win-x64.exe`.
+`Image64Tray-Setup.exe` (installer, no admin rights needed) and the portable `Image64Tray-Portable.exe`.
 Releases are versioned automatically as `v1.0.<build-number>`.
 
 ## Privacy
