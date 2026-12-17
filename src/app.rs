@@ -114,6 +114,19 @@ impl App {
             return;
         };
 
+        // An image copied from a browser or viewer isn't a screenshot: leave it alone.
+        if self.settings.screenshots_only
+            && let clipboard::ImageSource::Copied(exe) =
+                clipboard::classify_owner(clipboard::owner_exe())
+        {
+            let from = exe.map(|e| format!(" from {e}")).unwrap_or_default();
+            self.ui.status = format!(
+                "Ignored an image copied{from}. Untick \"Screenshots only\" in the tray menu to keep those too."
+            );
+            self.invalidate_history();
+            return;
+        }
+
         let outcome = self.history.add(&image.png);
         let format = self.settings.auto_copy_format;
         let mut copied = false;
@@ -411,6 +424,16 @@ impl App {
                 };
                 self.tray.notify("Image64 Tray", &message);
             }
+            tray::ID_SCREENSHOTS_ONLY => {
+                self.settings.screenshots_only = !self.settings.screenshots_only;
+                self.settings.save();
+                let message = if self.settings.screenshots_only {
+                    "Only screenshots are captured now. Images copied from other apps are left alone."
+                } else {
+                    "Copied images are captured too, not just screenshots."
+                };
+                self.tray.notify("Image64 Tray", message);
+            }
             tray::ID_OPEN_FOLDER => win::open_folder(&self.history.folder),
             tray::ID_START_AT_LOGIN => {
                 let enable = !crate::autostart::is_enabled();
@@ -576,11 +599,16 @@ unsafe extern "system" fn message_wndproc(
                 crate::with_app(|app| app.open_history());
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 let state = crate::with_app(|app| {
-                    (app.paused, app.settings.auto_copy_format, app.scp_menu_state())
+                    (
+                        app.paused,
+                        app.settings.screenshots_only,
+                        app.settings.auto_copy_format,
+                        app.scp_menu_state(),
+                    )
                 });
-                if let Some((paused, format, scp)) = state {
+                if let Some((paused, only, format, scp)) = state {
                     let login = crate::autostart::is_enabled();
-                    tray::show_menu(hwnd, paused, login, format, &scp);
+                    tray::show_menu(hwnd, paused, login, only, format, &scp);
                 }
             }
             LRESULT(0)

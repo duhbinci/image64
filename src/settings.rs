@@ -67,6 +67,13 @@ pub struct Settings {
     /// The remote folder uploads go to. `None` means `/tmp/image64`.
     #[serde(default)]
     pub remote_dir: Option<String>,
+    /// Only react to images from screenshot tools, not images copied from other programs.
+    #[serde(default = "default_true")]
+    pub screenshots_only: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -77,6 +84,7 @@ impl Default for Settings {
             ssh_config_allowed: false,
             ssh_upload: false,
             remote_dir: None,
+            screenshots_only: true,
         }
     }
 }

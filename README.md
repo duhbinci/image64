@@ -11,7 +11,7 @@ Built with Rust and native Win32: no .NET runtime, no WebView, about 10–20 MB 
 
 ## Features
 
-- Watches the clipboard for images (e.g. taken with `Win+Shift+S`).
+- Watches the clipboard for screenshots (e.g. taken with `Win+Shift+S`).
 - Saves each screenshot to history and automatically copies it in your preferred format.
 - Dark clipboard window with a screenshot preview, base64 snippet cards, and one-click copy.
 - Auto-copy formats:
@@ -32,7 +32,11 @@ Built with Rust and native Win32: no .NET runtime, no WebView, about 10–20 MB 
   - **Off**: keep the screenshot on the clipboard, just add it to history.
 - Per-card context menu to copy any format (including the scp command for the chosen host) or delete; double-click a card or click its copy icon to copy the selected
   format.
-- Tray menu: open history, pause capture, choose auto-copy format, open history folder, start at login, exit.
+- Tray menu: open history, pause capture, the auto-copy modes themselves (Data URI, raw, SSH with its hosts and
+  auto upload, off), screenshots only, open history folder, start at login, exit. Switching modes needs no window.
+- Screenshots only (on by default): images from screenshot tools (Snipping Tool / `Win+Shift+S`, Print Screen, ShareX,
+  Greenshot, Lightshot, Flameshot, Snagit, PicPick, Screenpresso) are captured; an image copied from a browser or
+  viewer is left alone. Untick **Screenshots only** in the tray menu to capture copied images too.
 - Start at login adds an "Image64 Tray" entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Turning it off in Task Manager also unticks it in the menu, and uninstalling removes it.
 - Settings persist in `%LOCALAPPDATA%\Image64Tray\settings.json`.
 
