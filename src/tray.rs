@@ -26,6 +26,8 @@ pub const ID_AUTO_DATA_URI: u32 = 1101;
 pub const ID_AUTO_RAW: u32 = 1102;
 /// Asks for permission to read ~/.ssh/config, then lists its hosts.
 pub const ID_SSH_LOAD: u32 = 1105;
+pub const ID_SSH_UPLOAD: u32 = 1106;
+pub const ID_SSH_REMOTE_DIR: u32 = 1107;
 /// `ID_SCP_HOST_BASE + i` picks host `i` of the list the menu was built from.
 pub const ID_SCP_HOST_BASE: u32 = 1200;
 
@@ -33,6 +35,7 @@ pub const ID_CARD_COPY_DATA: u32 = 2001;
 pub const ID_CARD_COPY_RAW: u32 = 2002;
 pub const ID_CARD_DELETE: u32 = 2004;
 pub const ID_CARD_COPY_SCP: u32 = 2005;
+pub const ID_CARD_UPLOAD: u32 = 2006;
 
 /// What the SSH submenu shows.
 #[derive(Clone)]
@@ -49,6 +52,9 @@ pub enum SshMenu {
 pub struct ScpMenuState {
     pub target: Option<String>,
     pub ssh: SshMenu,
+    /// Upload the file instead of copying an scp command.
+    pub upload: bool,
+    pub remote_dir: String,
 }
 
 pub fn scp_host_index(id: u32) -> Option<usize> {
@@ -77,6 +83,17 @@ impl Tray {
         }
 
         Self { nid }
+    }
+
+    /// Changes the text shown when hovering the tray icon.
+    pub fn set_tip(&mut self, text: &str) {
+        self.nid.szTip = [0; 128];
+        crate::win::copy_wide(&mut self.nid.szTip, text);
+        self.nid.uFlags = NIF_TIP;
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &self.nid);
+        }
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     }
 
     pub fn notify(&mut self, title: &str, text: &str) {
@@ -231,8 +248,28 @@ fn append_host_items(menu: HMENU, current: AutoCopyFormat, scp: &ScpMenuState) {
                         PCWSTR(label.as_ptr()),
                     );
                 }
+                append_upload_items(menu, scp);
             }
         }
+    }
+}
+
+/// Below the hosts: upload the file itself instead of copying an scp command, and where to.
+fn append_upload_items(menu: HMENU, scp: &ScpMenuState) {
+    unsafe {
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let flags = MF_STRING | if scp.upload { MF_CHECKED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(
+            menu,
+            flags,
+            ID_SSH_UPLOAD as usize,
+            w!("Auto upload (copies the remote path)"),
+        );
+        let label = crate::win::wide(&format!(
+            "Remote folder: {}…",
+            scp.remote_dir.replace('&', "&&")
+        ));
+        let _ = AppendMenuW(menu, MF_STRING, ID_SSH_REMOTE_DIR as usize, PCWSTR(label.as_ptr()));
     }
 }
 
@@ -300,6 +337,16 @@ pub fn show_card_menu(hwnd: HWND, x: i32, y: i32, scp_target: Option<&str>) -> u
                     menu,
                     MF_STRING,
                     ID_CARD_COPY_SCP as usize,
+                    PCWSTR(label.as_ptr()),
+                );
+                let label = crate::win::wide(&format!(
+                    "Upload to {} and copy its path",
+                    target.replace('&', "&&")
+                ));
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    ID_CARD_UPLOAD as usize,
                     PCWSTR(label.as_ptr()),
                 );
             }

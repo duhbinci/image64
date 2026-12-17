@@ -30,7 +30,7 @@ const WM_REFRESH: u32 = WM_REFRESH_HISTORY;
 
 use crate::tray::{
     ID_CARD_COPY_DATA as ID_COPY_DATA, ID_CARD_COPY_RAW as ID_COPY_RAW,
-    ID_CARD_COPY_SCP as ID_COPY_SCP,
+    ID_CARD_COPY_SCP as ID_COPY_SCP, ID_CARD_UPLOAD as ID_UPLOAD,
     ID_CARD_DELETE as ID_DELETE,
 };
 
@@ -455,6 +455,11 @@ pub fn handle_context_command(app: &mut App, command: u32) {
         ID_COPY_DATA => copy_selected_as(app, AutoCopyFormat::DataUri),
         ID_COPY_RAW => copy_selected_as(app, AutoCopyFormat::RawBase64),
         ID_COPY_SCP => copy_selected_as(app, AutoCopyFormat::Scp),
+        ID_UPLOAD => {
+            if let Some(path) = selected_path(app) {
+                app.upload_entry(&path);
+            }
+        }
         ID_DELETE => delete_selected(app),
         _ => {}
     }

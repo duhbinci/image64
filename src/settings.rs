@@ -60,6 +60,13 @@ pub struct Settings {
     /// Set once the user agrees to let the app read ~/.ssh/config.
     #[serde(default)]
     pub ssh_config_allowed: bool,
+    /// With the SSH option: upload the file itself and copy its remote path, instead of
+    /// copying an scp command.
+    #[serde(default)]
+    pub ssh_upload: bool,
+    /// The remote folder uploads go to. `None` means `/tmp/image64`.
+    #[serde(default)]
+    pub remote_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -68,6 +75,8 @@ impl Default for Settings {
             auto_copy_format: AutoCopyFormat::DataUri,
             scp_target: None,
             ssh_config_allowed: false,
+            ssh_upload: false,
+            remote_dir: None,
         }
     }
 }
@@ -79,9 +88,34 @@ impl Settings {
         self.scp_target.as_deref().filter(|t| !t.is_empty())
     }
 
+    /// The remote folder uploads go to.
+    pub fn remote_dir(&self) -> String {
+        crate::upload::normalize_dir(self.remote_dir.as_deref().unwrap_or(""))
+    }
+
+    /// Whether every new screenshot is uploaded to the SSH host right now.
+    pub fn auto_uploading(&self) -> bool {
+        self.ssh_upload
+            && self.auto_copy_format == AutoCopyFormat::Scp
+            && self.scp_target().is_some()
+    }
+
+    /// Text for the tray icon's hover tip, which says when auto upload is on.
+    pub fn tray_tip(&self) -> String {
+        match self.scp_target() {
+            Some(target) if self.auto_uploading() => {
+                format!("Image64 – auto upload ON → {target}:{}", self.remote_dir())
+            }
+            _ => "Image64 – screenshots to base64".to_string(),
+        }
+    }
+
     /// Label for the auto-copy button, e.g. `scp → devbox`.
     pub fn auto_copy_label(&self) -> String {
         match (self.auto_copy_format, self.scp_target()) {
+            (AutoCopyFormat::Scp, Some(target)) if self.ssh_upload => {
+                format!("auto upload → {target}:{}", self.remote_dir())
+            }
             (AutoCopyFormat::Scp, Some(target)) => format!("scp → {target}"),
             (format, _) => format.short_label().to_string(),
         }

@@ -182,3 +182,191 @@ pub fn open_folder(path: &Path) {
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .spawn();
 }
+
+// A small modal text prompt: a label, an edit box, OK and Cancel. Windows has no
+// built-in input box, so this builds one from standard controls.
+
+thread_local! {
+    static PROMPT_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PROMPT_RESULT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const PROMPT_EDIT_ID: i32 = 100;
+
+/// Shows the prompt and returns the text, or `None` if the user cancels. Pumps its own
+/// messages, so call it outside the app borrow.
+pub fn prompt_text(title: &str, label: &str, initial: &str) -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{DEFAULT_GUI_FONT, GetStockObject};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateWindowExW, DestroyWindow,
+        DispatchMessageW, ES_AUTOHSCROLL, GetMessageW, HMENU, IDC_ARROW, IDCANCEL, IDOK,
+        IsDialogMessageW, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SM_CXSCREEN,
+        SM_CYSCREEN, SendMessageW, SetForegroundWindow, TranslateMessage, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_SETFONT, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME,
+        WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    };
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::Graphics::Gdi::{COLOR_BTNFACE, HBRUSH};
+    const EM_SETSEL: u32 = 0x00B1;
+    use windows::core::w;
+
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+        let class = w!("Image64Prompt");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(prompt_wndproc),
+            hInstance: hinst,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut _),
+            lpszClassName: class,
+            ..Default::default()
+        };
+        // Fails harmlessly when already registered.
+        RegisterClassW(&wc);
+
+        let scale = |v: i32| v * GetDpiForSystem() as i32 / 96;
+        let (w, h) = (scale(460), scale(170));
+        let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+        let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 3;
+
+        let title_w = wide(title);
+        let dialog = CreateWindowExW(
+            WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+            class,
+            PCWSTR(title_w.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            Some(hinst),
+            None,
+        )
+        .ok()?;
+
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let child = |class: PCWSTR, text: &str, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32, id: i32| -> HWND {
+            let text = wide(text);
+            let hwnd = CreateWindowExW(
+                ex,
+                class,
+                PCWSTR(text.as_ptr()),
+                WS_CHILD | WS_VISIBLE | style,
+                scale(x),
+                scale(y),
+                scale(w),
+                scale(h),
+                Some(dialog),
+                Some(HMENU(id as isize as *mut _)),
+                Some(hinst),
+                None,
+            )
+            .unwrap_or_default();
+            SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            hwnd
+        };
+        child(w!("STATIC"), label, WINDOW_STYLE(0), WINDOW_EX_STYLE(0), 12, 10, 420, 34, -1);
+        let edit = child(
+            w!("EDIT"),
+            initial,
+            WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WINDOW_EX_STYLE(0),
+            12,
+            48,
+            420,
+            24,
+            PROMPT_EDIT_ID,
+        );
+        child(
+            w!("BUTTON"),
+            "OK",
+            WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            WINDOW_EX_STYLE(0),
+            252,
+            88,
+            86,
+            28,
+            IDOK.0,
+        );
+        child(
+            w!("BUTTON"),
+            "Cancel",
+            WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            WINDOW_EX_STYLE(0),
+            346,
+            88,
+            86,
+            28,
+            IDCANCEL.0,
+        );
+
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        let _ = SetForegroundWindow(dialog);
+        let _ = SetFocus(Some(edit));
+
+        PROMPT_DONE.with(|d| d.set(false));
+        PROMPT_RESULT.with(|r| *r.borrow_mut() = None);
+        let mut msg = MSG::default();
+        while !PROMPT_DONE.with(|d| d.get()) {
+            let got = GetMessageW(&mut msg, None, 0, 0);
+            if got.0 == 0 {
+                // WM_QUIT: hand it back to the main loop.
+                PostQuitMessage(msg.wParam.0 as i32);
+                break;
+            }
+            if got.0 == -1 {
+                break;
+            }
+            if IsDialogMessageW(dialog, &msg).as_bool() {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = DestroyWindow(dialog);
+        PROMPT_RESULT.with(|r| r.borrow_mut().take())
+    }
+}
+
+unsafe extern "system" fn prompt_wndproc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, GetDlgItem, GetWindowTextLengthW, GetWindowTextW, IDCANCEL, IDOK,
+        WM_CLOSE, WM_COMMAND,
+    };
+    unsafe {
+        match msg {
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as i32;
+                if id == IDOK.0 {
+                    if let Ok(edit) = GetDlgItem(Some(hwnd), PROMPT_EDIT_ID) {
+                        let len = GetWindowTextLengthW(edit).max(0) as usize;
+                        let mut buf = vec![0u16; len + 1];
+                        let n = GetWindowTextW(edit, &mut buf).max(0) as usize;
+                        let text = String::from_utf16_lossy(&buf[..n]);
+                        PROMPT_RESULT.with(|r| *r.borrow_mut() = Some(text));
+                    }
+                    PROMPT_DONE.with(|d| d.set(true));
+                } else if id == IDCANCEL.0 {
+                    PROMPT_DONE.with(|d| d.set(true));
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                PROMPT_DONE.with(|d| d.set(true));
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
