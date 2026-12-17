@@ -22,6 +22,13 @@ Built with Rust and native Win32: no .NET runtime, no WebView, about 10–20 MB 
     folder, with no base64 step, then tell the agent to look at that file. The hosts come from your `~/.ssh/config`
     (`%USERPROFILE%\.ssh\config`, including files it `Include`s); the app asks once before reading it, and only looks
     at `Host`, `HostName`, `User` and `Port`. Pick the host under **Auto-copy → SSH (scp to host)**.
+  - **Auto upload**: tick **Auto upload (copies the remote path)** in the same submenu, and each new screenshot is
+    sent straight to the chosen host over `ssh` (no command to paste). Turning it on asks first, and while it's on the
+    tray tip and the Auto-copy button say "auto upload". Untick it to go back to copying the scp command. The remote folder defaults to
+    `/tmp/image64` and is created if it's missing; change it with **Remote folder…**. When the upload finishes, the full
+    remote path (e.g. `/tmp/image64/screenshot-<time>.png`) is on your clipboard, ready to paste to the agent. Uploads run
+    without a prompt, so the host needs key-based sign-in (an SSH key or agent). A card's menu can also upload an older
+    screenshot.
   - **Off**: keep the screenshot on the clipboard, just add it to history.
 - Per-card context menu to copy any format (including the scp command for the chosen host) or delete; double-click a card or click its copy icon to copy the selected
   format.
