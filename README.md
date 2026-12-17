@@ -25,7 +25,8 @@ Built with Rust and native Win32: no .NET runtime, no WebView, about 10–20 MB 
   - **Off**: keep the screenshot on the clipboard, just add it to history.
 - Per-card context menu to copy any format (including the scp command for the chosen host) or delete; double-click a card or click its copy icon to copy the selected
   format.
-- Tray menu: open history, pause capture, choose auto-copy format, open history folder, exit.
+- Tray menu: open history, pause capture, choose auto-copy format, open history folder, start at login, exit.
+- Start at login adds an "Image64 Tray" entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Turning it off in Task Manager also unticks it in the menu, and uninstalling removes it.
 - Settings persist in `%LOCALAPPDATA%\Image64Tray\settings.json`.
 
 ## Build and run
