@@ -52,12 +52,9 @@ impl Entry {
     pub fn preview_text(&self, format: AutoCopyFormat, scp_target: Option<&str>) -> String {
         match format.display_format() {
             AutoCopyFormat::RawBase64 => format!("{}…", self.preview_b64),
-            AutoCopyFormat::SshSnippet => {
-                format!("base64 -d > screenshot.png <<'EOF'\n{}…", self.preview_b64)
-            }
             AutoCopyFormat::Scp => match scp_target {
                 Some(host) => ssh_config::scp_command(&self.path, host),
-                None => "Pick an SCP target from the Auto-copy menu".to_string(),
+                None => "Pick an SSH host from the Auto-copy menu".to_string(),
             },
             _ => format!("data:image/png;base64,{}…", self.preview_b64),
         }
@@ -66,7 +63,7 @@ impl Entry {
     /// The text to copy. The SCP format needs `scp_target`; without one this fails.
     pub fn full_text(&self, format: AutoCopyFormat, scp_target: Option<&str>) -> io::Result<String> {
         if format == AutoCopyFormat::Scp {
-            let host = scp_target.ok_or_else(|| io::Error::other("no SCP target"))?;
+            let host = scp_target.ok_or_else(|| io::Error::other("no SSH host picked"))?;
             if !self.path.is_file() {
                 return Err(io::Error::from(io::ErrorKind::NotFound));
             }
@@ -194,19 +191,7 @@ pub fn format_text(format: AutoCopyFormat, png: &[u8]) -> String {
             format!("data:image/png;base64,{raw}")
         }
         AutoCopyFormat::RawBase64 => raw,
-        AutoCopyFormat::SshSnippet => ssh_snippet(&raw),
     }
-}
-
-fn ssh_snippet(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + raw.len() / 76 + 48);
-    out.push_str("base64 -d > screenshot.png <<'EOF'\n");
-    for chunk in raw.as_bytes().chunks(76) {
-        out.push_str(std::str::from_utf8(chunk).unwrap_or_default());
-        out.push('\n');
-    }
-    out.push_str("EOF\n");
-    out
 }
 
 pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, image::ImageError> {

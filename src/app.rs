@@ -132,7 +132,7 @@ impl App {
         let copy_note = if format == AutoCopyFormat::Off {
             String::new()
         } else if text.is_none() {
-            " Pick an SCP target from the tray menu to copy a command.".to_string()
+            " Pick an SSH host from the tray menu to copy an scp command.".to_string()
         } else if copied {
             format!(" Copied {}.", self.settings.auto_copy_label())
         } else {
@@ -224,7 +224,7 @@ impl App {
         let format = format.display_format();
         let target = self.settings.scp_target();
         if format == AutoCopyFormat::Scp && target.is_none() {
-            self.ui.status = "Pick an SCP target from the Auto-copy menu first.".to_string();
+            self.ui.status = "Pick an SSH host from the Auto-copy menu first.".to_string();
             self.invalidate_history();
             return false;
         }
