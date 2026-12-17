@@ -20,6 +20,7 @@ pub const ID_PAUSE: u32 = 1002;
 pub const ID_OPEN_FOLDER: u32 = 1003;
 pub const ID_EXIT: u32 = 1004;
 pub const ID_START_AT_LOGIN: u32 = 1005;
+pub const ID_SCREENSHOTS_ONLY: u32 = 1006;
 
 pub const ID_AUTO_OFF: u32 = 1100;
 pub const ID_AUTO_DATA_URI: u32 = 1101;
@@ -139,6 +140,7 @@ pub fn show_menu(
     hwnd: HWND,
     paused: bool,
     start_at_login: bool,
+    screenshots_only: bool,
     current: AutoCopyFormat,
     scp: &ScpMenuState,
 ) {
@@ -149,16 +151,16 @@ pub fn show_menu(
         let pause_flags = MF_STRING | if paused { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, pause_flags, ID_PAUSE as usize, w!("Pause capture"));
 
-        let Ok(auto_menu) = CreatePopupMenu() else {
-            let _ = DestroyMenu(menu);
-            return;
-        };
-        append_format_items(auto_menu, current, scp);
+        // The modes sit right in the tray menu, so switching needs no window.
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("After a screenshot, copy:"));
+        append_format_items(menu, current, scp);
+        let only_flags = MF_STRING | if screenshots_only { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(
             menu,
-            MF_POPUP,
-            auto_menu.0 as usize,
-            w!("Auto-copy after screenshot"),
+            only_flags,
+            ID_SCREENSHOTS_ONLY as usize,
+            w!("Screenshots only (ignore copied images)"),
         );
 
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
