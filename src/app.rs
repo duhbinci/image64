@@ -3,6 +3,7 @@ use crate::history::{AddOutcome, HistoryStore, format_text};
 use crate::settings::{AutoCopyFormat, Settings};
 use crate::ssh_config::{self, SshHost};
 use crate::tray::{self, ScpMenuState, SshMenu, Tray};
+use crate::upload;
 use crate::ui::{self, HistoryUi, UiFonts};
 use crate::win;
 use arboard::Clipboard;
@@ -22,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Result, w};
 
 pub const WM_REFRESH_HISTORY: u32 = WM_APP + 2;
+/// A finished upload; LPARAM holds the boxed `upload::UploadResult`.
+const WM_UPLOAD_DONE: u32 = WM_APP + 3;
 const TIMER_CAPTURE: usize = 1;
 const CLASS_NAME: windows::core::PCWSTR = w!("Image64TrayMessage");
 
@@ -114,10 +117,25 @@ impl App {
         let format = self.settings.auto_copy_format;
         let mut copied = false;
 
+        // Uploading copies the remote path once the upload is done, not now.
+        let uploading = format == AutoCopyFormat::Scp && self.settings.ssh_upload;
+        let mut upload_started = false;
+
         // The SCP command points at the saved PNG, so it needs the file and a target.
         let text = match format {
             AutoCopyFormat::Off => None,
             AutoCopyFormat::Scp => match (self.settings.scp_target(), self.history.entries.first()) {
+                (Some(host), Some(entry)) if outcome.is_ok() && uploading => {
+                    upload::start(
+                        self.hwnd,
+                        WM_UPLOAD_DONE,
+                        host,
+                        &entry.path,
+                        &self.settings.remote_dir(),
+                    );
+                    upload_started = true;
+                    None
+                }
                 (Some(host), Some(entry)) if outcome.is_ok() => {
                     Some(ssh_config::scp_command(&entry.path, host))
                 }
@@ -132,6 +150,12 @@ impl App {
         let kb = ((image.png.len() + 2) / 3 * 4) / 1024;
         let copy_note = if format == AutoCopyFormat::Off {
             String::new()
+        } else if upload_started {
+            format!(
+                " Uploading to {}:{}…",
+                self.settings.scp_target().unwrap_or_default(),
+                self.settings.remote_dir()
+            )
         } else if text.is_none() {
             " Pick an SSH host from the tray menu to copy an scp command.".to_string()
         } else if copied {
@@ -215,7 +239,60 @@ impl App {
         ScpMenuState {
             target: self.settings.scp_target().map(str::to_string),
             ssh,
+            upload: self.settings.ssh_upload,
+            remote_dir: self.settings.remote_dir(),
         }
+    }
+
+    /// Uploads a history screenshot to the chosen host; the remote path is copied when done.
+    pub fn upload_entry(&mut self, path: &Path) {
+        let Some(host) = self.settings.scp_target().map(str::to_string) else {
+            self.ui.status = "Pick an SSH host from the Auto-copy menu first.".to_string();
+            self.invalidate_history();
+            return;
+        };
+        if !path.is_file() {
+            self.ui.status = "That screenshot is no longer on disk.".to_string();
+            self.invalidate_history();
+            return;
+        }
+        let dir = self.settings.remote_dir();
+        upload::start(self.hwnd, WM_UPLOAD_DONE, &host, path, &dir);
+        self.ui.status = format!("Uploading to {host}:{dir}…");
+        self.invalidate_history();
+    }
+
+    /// Copies the remote path of a finished upload, or says why it failed.
+    fn finish_upload(&mut self, result: upload::UploadResult) {
+        match result.error {
+            None => {
+                let copied = clipboard::set_text(&mut self.clipboard, &result.remote_path);
+                let message = if copied {
+                    format!("Uploaded to {}. Copied {}", result.host, result.remote_path)
+                } else {
+                    format!(
+                        "Uploaded to {} as {}, but the clipboard was busy.",
+                        result.host, result.remote_path
+                    )
+                };
+                self.tray.notify("Screenshot uploaded", &message);
+                self.ui.status = message;
+            }
+            Some(error) => {
+                let message = format!("Upload to {} failed: {error}", result.host);
+                self.tray.notify("Image64 Tray", &message);
+                self.ui.status = message;
+            }
+        }
+        self.invalidate_history();
+    }
+
+    pub fn set_remote_dir(&mut self, dir: &str) {
+        let dir = upload::normalize_dir(dir);
+        self.settings.remote_dir = Some(dir.clone());
+        self.settings.save();
+        self.ui.status = format!("Uploads go to {dir}");
+        self.invalidate_history();
     }
 
     pub fn copy_entry(&mut self, path: &Path, format: AutoCopyFormat) -> bool {
@@ -312,6 +389,24 @@ impl App {
                     },
                 );
             }
+            tray::ID_SSH_UPLOAD => {
+                self.settings.ssh_upload = !self.settings.ssh_upload;
+                if self.settings.scp_target().is_some() {
+                    // Picking the option means "use SSH this way", so switch to it.
+                    self.set_auto_copy(AutoCopyFormat::Scp);
+                } else {
+                    self.settings.save();
+                }
+                let message = match (self.settings.ssh_upload, self.settings.scp_target()) {
+                    (true, Some(host)) => format!(
+                        "Screenshots will be uploaded to {host}:{} and the path copied.",
+                        self.settings.remote_dir()
+                    ),
+                    (true, None) => "Pick an SSH host to start uploading.".to_string(),
+                    (false, _) => "SSH copies the scp command again.".to_string(),
+                };
+                self.tray.notify("Image64 Tray", &message);
+            }
             tray::ID_OPEN_FOLDER => win::open_folder(&self.history.folder),
             tray::ID_START_AT_LOGIN => {
                 let enable = !crate::autostart::is_enabled();
@@ -338,6 +433,10 @@ pub fn dispatch_command(hwnd: HWND, id: u32) {
     }
     if id == tray::ID_SSH_LOAD {
         request_ssh_access(hwnd);
+        return;
+    }
+    if id == tray::ID_SSH_REMOTE_DIR {
+        ask_remote_dir();
         return;
     }
     crate::with_app(|app| app.handle_command(id));
@@ -384,8 +483,21 @@ fn request_ssh_access(hwnd: HWND) {
     }
 
     let command = tray::show_host_picker(hwnd, &state);
-    if command != 0 {
-        crate::with_app(|app| app.handle_command(command));
+    dispatch_command(hwnd, command);
+}
+
+/// Asks where uploads go on the remote host. The remote side creates the folder.
+fn ask_remote_dir() {
+    let Some(current) = crate::with_app(|app| app.settings.remote_dir()) else {
+        return;
+    };
+    let answer = crate::win::prompt_text(
+        "Image64 – Remote folder",
+        "Folder on the SSH host to upload screenshots to. It's created if it doesn't exist.",
+        &current,
+    );
+    if let Some(dir) = answer {
+        crate::with_app(|app| app.set_remote_dir(&dir));
     }
 }
 
@@ -408,6 +520,12 @@ unsafe extern "system" fn message_wndproc(
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as u32;
             dispatch_command(hwnd, id);
+            LRESULT(0)
+        }
+        WM_UPLOAD_DONE => {
+            // Posted once by upload::start, which boxed the result.
+            let result = unsafe { upload::take_result(lparam.0) };
+            crate::with_app(|app| app.finish_upload(result));
             LRESULT(0)
         }
         tray::WM_TRAYICON => {

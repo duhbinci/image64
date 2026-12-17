@@ -5,6 +5,7 @@ mod clipboard;
 mod history;
 mod settings;
 mod autostart;
+mod upload;
 mod ssh_config;
 mod tray;
 mod ui;
