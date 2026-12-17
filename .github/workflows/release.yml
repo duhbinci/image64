@@ -1,5 +1,10 @@
 name: Release
 
+# Releases the exe that a PR's Build run already made, never a fresh build. A merge
+# to master is released only if a successful Build run built exactly the same code
+# (same git tree). If none did, for example a direct push or a PR merged while it was
+# behind master, the release stops and nothing is published.
+
 on:
   push:
     branches:
@@ -8,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -15,10 +21,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Find the successful build of this code
+        id: build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tree = git rev-parse 'HEAD^{tree}'
+          $artifacts = gh api "repos/${{ github.repository }}/actions/artifacts?name=build-$tree&per_page=100" | ConvertFrom-Json
+          $runId = $null
+          foreach ($artifact in $artifacts.artifacts) {
+            if ($artifact.expired) { continue }
+            $run = gh api "repos/${{ github.repository }}/actions/runs/$($artifact.workflow_run.id)" | ConvertFrom-Json
+            if ($run.name -eq 'Build' -and $run.conclusion -eq 'success') { $runId = $run.id; break }
+          }
+          if (-not $runId) {
+            Write-Output "::error::No successful Build run for this exact code (tree $tree), so there's nothing to release. Merge through a PR that is up to date with master and whose Build check passed."
+            exit 1
+          }
+          Write-Output "Reusing the exe from Build run $runId"
+          "run_id=$runId" >> $env:GITHUB_OUTPUT
+          "tree=$tree" >> $env:GITHUB_OUTPUT
 
-      - name: Build
-        run: cargo build --release --locked
+      - name: Download the built exe
+        uses: actions/download-artifact@v4
+        with:
+          name: build-${{ steps.build.outputs.tree }}
+          run-id: ${{ steps.build.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: target/release
 
       - name: Compute version
         id: version
