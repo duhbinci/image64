@@ -9,18 +9,18 @@ pub enum AutoCopyFormat {
     #[default]
     DataUri,
     RawBase64,
-    SshSnippet,
-    /// An `scp` command that copies the saved PNG to `Settings::scp_target`.
+    /// The SSH option: an `scp` command that copies the saved PNG to `Settings::scp_target`.
+    /// Settings saved by older versions with the base64 `ssh-snippet` load as this.
+    #[serde(alias = "ssh-snippet")]
     Scp,
 }
 
 impl AutoCopyFormat {
-    /// The formats listed as plain menu items. `Scp` gets its own submenu of SSH hosts.
-    pub const ALL: [AutoCopyFormat; 4] = [
+    /// The formats listed as plain menu items. SSH (`Scp`) gets its own submenu of hosts.
+    pub const ALL: [AutoCopyFormat; 3] = [
         AutoCopyFormat::Off,
         AutoCopyFormat::DataUri,
         AutoCopyFormat::RawBase64,
-        AutoCopyFormat::SshSnippet,
     ];
 
     pub fn short_label(self) -> &'static str {
@@ -28,8 +28,7 @@ impl AutoCopyFormat {
             AutoCopyFormat::Off => "nothing",
             AutoCopyFormat::DataUri => "data URI",
             AutoCopyFormat::RawBase64 => "raw base64",
-            AutoCopyFormat::SshSnippet => "ssh snippet",
-            AutoCopyFormat::Scp => "scp command",
+            AutoCopyFormat::Scp => "ssh (scp)",
         }
     }
 
@@ -38,8 +37,7 @@ impl AutoCopyFormat {
             AutoCopyFormat::Off => "Off (keep screenshot on clipboard)",
             AutoCopyFormat::DataUri => "Data URI",
             AutoCopyFormat::RawBase64 => "Raw base64",
-            AutoCopyFormat::SshSnippet => "SSH snippet",
-            AutoCopyFormat::Scp => "SCP command",
+            AutoCopyFormat::Scp => "SSH (scp to host)",
         }
     }
 

@@ -23,7 +23,6 @@ pub const ID_EXIT: u32 = 1004;
 pub const ID_AUTO_OFF: u32 = 1100;
 pub const ID_AUTO_DATA_URI: u32 = 1101;
 pub const ID_AUTO_RAW: u32 = 1102;
-pub const ID_AUTO_SSH: u32 = 1103;
 /// Asks for permission to read ~/.ssh/config, then lists its hosts.
 pub const ID_SSH_LOAD: u32 = 1105;
 /// `ID_SCP_HOST_BASE + i` picks host `i` of the list the menu was built from.
@@ -31,11 +30,10 @@ pub const ID_SCP_HOST_BASE: u32 = 1200;
 
 pub const ID_CARD_COPY_DATA: u32 = 2001;
 pub const ID_CARD_COPY_RAW: u32 = 2002;
-pub const ID_CARD_COPY_SSH: u32 = 2003;
 pub const ID_CARD_DELETE: u32 = 2004;
 pub const ID_CARD_COPY_SCP: u32 = 2005;
 
-/// What the "SCP command to" submenu shows.
+/// What the SSH submenu shows.
 #[derive(Clone)]
 pub enum SshMenu {
     /// The user hasn't allowed reading ~/.ssh/config yet.
@@ -105,8 +103,7 @@ pub fn auto_copy_id(format: AutoCopyFormat) -> u32 {
         AutoCopyFormat::Off => ID_AUTO_OFF,
         AutoCopyFormat::DataUri => ID_AUTO_DATA_URI,
         AutoCopyFormat::RawBase64 => ID_AUTO_RAW,
-        AutoCopyFormat::SshSnippet => ID_AUTO_SSH,
-        // Picked through a host in the SCP submenu, never through this id.
+        // Picked through a host in the SSH submenu, never through this id.
         AutoCopyFormat::Scp => 0,
     }
 }
@@ -116,7 +113,6 @@ pub fn format_from_id(id: u32) -> Option<AutoCopyFormat> {
         ID_AUTO_OFF => Some(AutoCopyFormat::Off),
         ID_AUTO_DATA_URI => Some(AutoCopyFormat::DataUri),
         ID_AUTO_RAW => Some(AutoCopyFormat::RawBase64),
-        ID_AUTO_SSH => Some(AutoCopyFormat::SshSnippet),
         _ => None,
     }
 }
@@ -167,7 +163,7 @@ pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat, scp: &ScpMen
     }
 }
 
-/// Appends the auto-copy formats, then an "SCP command to" submenu listing SSH hosts.
+/// Appends the auto-copy formats, then the SSH submenu listing hosts to scp to.
 fn append_format_items(menu: HMENU, current: AutoCopyFormat, scp: &ScpMenuState) {
     unsafe {
         for format in AutoCopyFormat::ALL {
@@ -190,7 +186,7 @@ fn append_format_items(menu: HMENU, current: AutoCopyFormat, scp: &ScpMenuState)
         append_host_items(scp_menu, current, scp);
 
         let scp_active = current == AutoCopyFormat::Scp && scp.target.is_some();
-        let label = crate::win::wide("SCP command to");
+        let label = crate::win::wide(AutoCopyFormat::Scp.menu_label());
         let flags = MF_POPUP | if scp_active { MF_CHECKED } else { MF_UNCHECKED };
         let _ = AppendMenuW(menu, flags, scp_menu.0 as usize, PCWSTR(label.as_ptr()));
     }
@@ -285,11 +281,10 @@ pub fn show_card_menu(hwnd: HWND, x: i32, y: i32, scp_target: Option<&str>) -> u
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_DATA as usize, w!("Copy data URI"));
         let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_RAW as usize, w!("Copy raw base64"));
-        let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_SSH as usize, w!("Copy SSH snippet"));
         match scp_target {
             Some(target) => {
                 let label = crate::win::wide(&format!(
-                    "Copy SCP command to {}",
+                    "Copy SSH (scp) command to {}",
                     target.replace('&', "&&")
                 ));
                 let _ = AppendMenuW(
@@ -304,7 +299,7 @@ pub fn show_card_menu(hwnd: HWND, x: i32, y: i32, scp_target: Option<&str>) -> u
                     menu,
                     MF_STRING | MF_GRAYED,
                     0,
-                    w!("Copy SCP command (pick a target in Auto-copy)"),
+                    w!("Copy SSH (scp) command (pick a host in Auto-copy)"),
                 );
             }
         }
