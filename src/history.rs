@@ -1,4 +1,5 @@
 use crate::settings::AutoCopyFormat;
+use crate::ssh_config;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
@@ -48,17 +49,29 @@ impl Entry {
         })
     }
 
-    pub fn preview_text(&self, format: AutoCopyFormat) -> String {
+    pub fn preview_text(&self, format: AutoCopyFormat, scp_target: Option<&str>) -> String {
         match format.display_format() {
             AutoCopyFormat::RawBase64 => format!("{}…", self.preview_b64),
             AutoCopyFormat::SshSnippet => {
                 format!("base64 -d > screenshot.png <<'EOF'\n{}…", self.preview_b64)
             }
+            AutoCopyFormat::Scp => match scp_target {
+                Some(host) => ssh_config::scp_command(&self.path, host),
+                None => "Pick an SCP target from the Auto-copy menu".to_string(),
+            },
             _ => format!("data:image/png;base64,{}…", self.preview_b64),
         }
     }
 
-    pub fn full_text(&self, format: AutoCopyFormat) -> io::Result<String> {
+    /// The text to copy. The SCP format needs `scp_target`; without one this fails.
+    pub fn full_text(&self, format: AutoCopyFormat, scp_target: Option<&str>) -> io::Result<String> {
+        if format == AutoCopyFormat::Scp {
+            let host = scp_target.ok_or_else(|| io::Error::other("no SCP target"))?;
+            if !self.path.is_file() {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            return Ok(ssh_config::scp_command(&self.path, host));
+        }
         let png = fs::read(&self.path)?;
         Ok(format_text(format, &png))
     }
@@ -150,6 +163,11 @@ impl HistoryStore {
     }
 
     pub fn remove(&mut self, path: &Path) {
+        // Forget the newest hash when the newest screenshot goes, so taking the same
+        // screenshot again saves it again instead of counting as a duplicate.
+        if self.entries.first().is_some_and(|e| e.path == path) {
+            self.last_hash = None;
+        }
         self.entries.retain(|e| e.path != path);
         let _ = fs::remove_file(path);
     }
@@ -167,10 +185,12 @@ fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
     Ok(Sha256::digest(&bytes).into())
 }
 
+/// Formats that are built from the PNG bytes. `Scp` is built from the saved file's path instead
+/// (see `Entry::full_text`), so here it falls back to a data URI.
 pub fn format_text(format: AutoCopyFormat, png: &[u8]) -> String {
     let raw = STANDARD.encode(png);
     match format {
-        AutoCopyFormat::Off | AutoCopyFormat::DataUri => {
+        AutoCopyFormat::Off | AutoCopyFormat::DataUri | AutoCopyFormat::Scp => {
             format!("data:image/png;base64,{raw}")
         }
         AutoCopyFormat::RawBase64 => raw,

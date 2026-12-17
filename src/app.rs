@@ -1,7 +1,8 @@
 use crate::clipboard;
 use crate::history::{AddOutcome, HistoryStore, format_text};
 use crate::settings::{AutoCopyFormat, Settings};
-use crate::tray::{self, Tray};
+use crate::ssh_config::{self, SshHost};
+use crate::tray::{self, ScpMenuState, SshMenu, Tray};
 use crate::ui::{self, HistoryUi, UiFonts};
 use crate::win;
 use arboard::Clipboard;
@@ -12,7 +13,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::NIN_BALLOONUSERCLICK;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, HICON, IDC_ARROW, KillTimer, LoadCursorW, PostMessageW,
+    CreateWindowExW, DefWindowProcW, HICON, IDC_ARROW, IDYES, KillTimer, LoadCursorW,
+    MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SetTimer, WM_APP, WM_CLIPBOARDUPDATE, WM_COMMAND,
     WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
     WINDOW_EX_STYLE, WINDOW_STYLE,
@@ -37,6 +39,8 @@ pub struct App {
     pub dpi: u32,
     pub ui: HistoryUi,
     pub fonts: UiFonts,
+    /// The SSH hosts the last menu was built from; menu ids index into this.
+    pub ssh_hosts: Vec<SshHost>,
 }
 
 impl App {
@@ -91,6 +95,7 @@ impl App {
                 dpi,
                 ui: HistoryUi::default(),
                 fonts,
+                ssh_hosts: Vec::new(),
             })
         }
     }
@@ -108,16 +113,28 @@ impl App {
         let format = self.settings.auto_copy_format;
         let mut copied = false;
 
-        if format != AutoCopyFormat::Off {
-            let text = format_text(format, &image.png);
-            copied = clipboard::set_text(&mut self.clipboard, &text);
+        // The SCP command points at the saved PNG, so it needs the file and a target.
+        let text = match format {
+            AutoCopyFormat::Off => None,
+            AutoCopyFormat::Scp => match (self.settings.scp_target(), self.history.entries.first()) {
+                (Some(host), Some(entry)) if outcome.is_ok() => {
+                    Some(ssh_config::scp_command(&entry.path, host))
+                }
+                _ => None,
+            },
+            _ => Some(format_text(format, &image.png)),
+        };
+        if let Some(text) = &text {
+            copied = clipboard::set_text(&mut self.clipboard, text);
         }
 
         let kb = ((image.png.len() + 2) / 3 * 4) / 1024;
         let copy_note = if format == AutoCopyFormat::Off {
             String::new()
+        } else if text.is_none() {
+            " Pick an SCP target from the tray menu to copy a command.".to_string()
         } else if copied {
-            format!(" Copied {}.", format.short_label())
+            format!(" Copied {}.", self.settings.auto_copy_label())
         } else {
             " Could not copy: clipboard is busy.".to_string()
         };
@@ -158,8 +175,46 @@ impl App {
     pub fn set_auto_copy(&mut self, format: AutoCopyFormat) {
         self.settings.auto_copy_format = format;
         self.settings.save();
-        self.ui.status = format!("Auto-copy: {}", format.short_label());
+        self.ui.status = format!("Auto-copy: {}", self.settings.auto_copy_label());
         self.invalidate_history();
+    }
+
+    /// Makes SCP the auto-copy format, copying to `host` (an alias from ~/.ssh/config).
+    pub fn set_scp_target(&mut self, host: &str) {
+        self.settings.scp_target = Some(host.to_string());
+        self.set_auto_copy(AutoCopyFormat::Scp);
+    }
+
+    /// Re-reads ~/.ssh/config (only if the user allowed it) and describes the SCP submenu.
+    pub fn scp_menu_state(&mut self) -> ScpMenuState {
+        self.ssh_hosts.clear();
+        let ssh = if !self.settings.ssh_config_allowed {
+            SshMenu::NeedsAccess
+        } else {
+            match ssh_config::config_path() {
+                None => SshMenu::Note("Can't find your user folder".to_string()),
+                Some(path) => match ssh_config::load_hosts(&path) {
+                    Ok(hosts) if hosts.is_empty() => {
+                        SshMenu::Note("No hosts in ~/.ssh/config".to_string())
+                    }
+                    Ok(hosts) => {
+                        self.ssh_hosts = hosts.clone();
+                        SshMenu::Hosts(hosts)
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        SshMenu::Note("No ~/.ssh/config found".to_string())
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                        SshMenu::Note("Can't read ~/.ssh/config: access denied".to_string())
+                    }
+                    Err(_) => SshMenu::Note("Can't read ~/.ssh/config".to_string()),
+                },
+            }
+        };
+        ScpMenuState {
+            target: self.settings.scp_target().map(str::to_string),
+            ssh,
+        }
     }
 
     pub fn copy_entry(&mut self, path: &Path, format: AutoCopyFormat) -> bool {
@@ -167,15 +222,21 @@ impl App {
             return false;
         };
         let format = format.display_format();
+        let target = self.settings.scp_target();
+        if format == AutoCopyFormat::Scp && target.is_none() {
+            self.ui.status = "Pick an SCP target from the Auto-copy menu first.".to_string();
+            self.invalidate_history();
+            return false;
+        }
 
-        match entry.full_text(format) {
+        match entry.full_text(format, target) {
             Ok(text) => {
                 if clipboard::set_text(&mut self.clipboard, &text) {
-                    self.ui.status = format!(
-                        "Copied {} ({} chars)",
-                        format.short_label(),
-                        text.len()
-                    );
+                    self.ui.status = if format == AutoCopyFormat::Scp {
+                        format!("Copied scp command to {}", target.unwrap_or_default())
+                    } else {
+                        format!("Copied {} ({} chars)", format.short_label(), text.len())
+                    };
                     self.invalidate_history();
                     true
                 } else {
@@ -230,6 +291,12 @@ impl App {
             self.set_auto_copy(format);
             return;
         }
+        if let Some(index) = tray::scp_host_index(id) {
+            if let Some(host) = self.ssh_hosts.get(index).map(|h| h.alias.clone()) {
+                self.set_scp_target(&host);
+            }
+            return;
+        }
 
         match id {
             tray::ID_OPEN_HISTORY => self.open_history(),
@@ -251,6 +318,65 @@ impl App {
     }
 }
 
+/// Runs a menu command. Commands that open a dialog or another menu run outside the app
+/// borrow, because those pump messages that call back into the app.
+pub fn dispatch_command(hwnd: HWND, id: u32) {
+    if id == 0 {
+        return;
+    }
+    if id == tray::ID_SSH_LOAD {
+        request_ssh_access(hwnd);
+        return;
+    }
+    crate::with_app(|app| app.handle_command(id));
+}
+
+/// Asks once whether the app may read ~/.ssh/config, then offers the hosts it lists.
+fn request_ssh_access(hwnd: HWND) {
+    let path = ssh_config::config_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "~/.ssh/config".to_string());
+    let text = crate::win::wide(&format!(
+        "Image64 can read your SSH config to list the hosts you can scp screenshots to:\n\n{path}\n\n\
+         It only reads the Host, HostName, User and Port lines (and files you Include). \
+         Nothing is sent anywhere, and your keys are never opened.\n\nAllow it?"
+    ));
+    let answer = unsafe {
+        MessageBoxW(
+            None,
+            windows::core::PCWSTR(text.as_ptr()),
+            w!("Image64 – SSH hosts"),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    };
+    if answer != IDYES {
+        return;
+    }
+
+    let Some(state) = crate::with_app(|app| {
+        app.settings.ssh_config_allowed = true;
+        app.settings.save();
+        app.scp_menu_state()
+    }) else {
+        return;
+    };
+
+    if let SshMenu::Note(note) = &state.ssh {
+        let note = note.clone();
+        crate::with_app(|app| {
+            app.tray.notify("Image64 Tray", &note);
+            app.ui.status = note;
+            app.invalidate_history();
+        });
+        return;
+    }
+
+    let command = tray::show_host_picker(hwnd, &state);
+    if command != 0 {
+        crate::with_app(|app| app.handle_command(command));
+    }
+}
+
 unsafe extern "system" fn message_wndproc(
     hwnd: HWND,
     msg: u32,
@@ -269,7 +395,7 @@ unsafe extern "system" fn message_wndproc(
         },
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as u32;
-            crate::with_app(|app| app.handle_command(id));
+            dispatch_command(hwnd, id);
             LRESULT(0)
         }
         tray::WM_TRAYICON => {
@@ -277,10 +403,11 @@ unsafe extern "system" fn message_wndproc(
             if event == WM_LBUTTONDBLCLK || lparam.0 as u32 == NIN_BALLOONUSERCLICK {
                 crate::with_app(|app| app.open_history());
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                let state =
-                    crate::with_app(|app| (app.paused, app.settings.auto_copy_format));
-                if let Some((paused, format)) = state {
-                    tray::show_menu(hwnd, paused, format);
+                let state = crate::with_app(|app| {
+                    (app.paused, app.settings.auto_copy_format, app.scp_menu_state())
+                });
+                if let Some((paused, format, scp)) = state {
+                    tray::show_menu(hwnd, paused, format, &scp);
                 }
             }
             LRESULT(0)

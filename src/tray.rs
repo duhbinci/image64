@@ -1,11 +1,12 @@
 use crate::settings::AutoCopyFormat;
+use crate::ssh_config::{MAX_HOSTS, SshHost};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NONE, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
     MF_STRING, MF_UNCHECKED, PostMessageW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_COMMAND,
     WM_APP, SetForegroundWindow,
 };
@@ -23,6 +24,39 @@ pub const ID_AUTO_OFF: u32 = 1100;
 pub const ID_AUTO_DATA_URI: u32 = 1101;
 pub const ID_AUTO_RAW: u32 = 1102;
 pub const ID_AUTO_SSH: u32 = 1103;
+/// Asks for permission to read ~/.ssh/config, then lists its hosts.
+pub const ID_SSH_LOAD: u32 = 1105;
+/// `ID_SCP_HOST_BASE + i` picks host `i` of the list the menu was built from.
+pub const ID_SCP_HOST_BASE: u32 = 1200;
+
+pub const ID_CARD_COPY_DATA: u32 = 2001;
+pub const ID_CARD_COPY_RAW: u32 = 2002;
+pub const ID_CARD_COPY_SSH: u32 = 2003;
+pub const ID_CARD_DELETE: u32 = 2004;
+pub const ID_CARD_COPY_SCP: u32 = 2005;
+
+/// What the "SCP command to" submenu shows.
+#[derive(Clone)]
+pub enum SshMenu {
+    /// The user hasn't allowed reading ~/.ssh/config yet.
+    NeedsAccess,
+    /// A greyed-out note, e.g. that the config file is missing.
+    Note(String),
+    Hosts(Vec<SshHost>),
+}
+
+/// What the format menus need to know about SCP.
+#[derive(Clone)]
+pub struct ScpMenuState {
+    pub target: Option<String>,
+    pub ssh: SshMenu,
+}
+
+pub fn scp_host_index(id: u32) -> Option<usize> {
+    (ID_SCP_HOST_BASE..ID_SCP_HOST_BASE + MAX_HOSTS as u32)
+        .contains(&id)
+        .then(|| (id - ID_SCP_HOST_BASE) as usize)
+}
 
 pub struct Tray {
     nid: NOTIFYICONDATAW,
@@ -72,6 +106,8 @@ pub fn auto_copy_id(format: AutoCopyFormat) -> u32 {
         AutoCopyFormat::DataUri => ID_AUTO_DATA_URI,
         AutoCopyFormat::RawBase64 => ID_AUTO_RAW,
         AutoCopyFormat::SshSnippet => ID_AUTO_SSH,
+        // Picked through a host in the SCP submenu, never through this id.
+        AutoCopyFormat::Scp => 0,
     }
 }
 
@@ -85,7 +121,7 @@ pub fn format_from_id(id: u32) -> Option<AutoCopyFormat> {
     }
 }
 
-pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat) {
+pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat, scp: &ScpMenuState) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
 
@@ -97,21 +133,7 @@ pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat) {
             let _ = DestroyMenu(menu);
             return;
         };
-        for format in AutoCopyFormat::ALL {
-            let flags = MF_STRING
-                | if format == current {
-                    MF_CHECKED
-                } else {
-                    MF_UNCHECKED
-                };
-            let label = crate::win::wide(format.menu_label());
-            let _ = AppendMenuW(
-                auto_menu,
-                flags,
-                auto_copy_id(format) as usize,
-                PCWSTR(label.as_ptr()),
-            );
-        }
+        append_format_items(auto_menu, current, scp);
         let _ = AppendMenuW(
             menu,
             MF_POPUP,
@@ -145,9 +167,9 @@ pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat) {
     }
 }
 
-pub fn show_format_menu(hwnd: HWND, x: i32, y: i32, current: AutoCopyFormat) -> u32 {
+/// Appends the auto-copy formats, then an "SCP command to" submenu listing SSH hosts.
+fn append_format_items(menu: HMENU, current: AutoCopyFormat, scp: &ScpMenuState) {
     unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return 0 };
         for format in AutoCopyFormat::ALL {
             let flags = MF_STRING
                 | if format == current {
@@ -163,6 +185,85 @@ pub fn show_format_menu(hwnd: HWND, x: i32, y: i32, current: AutoCopyFormat) -> 
                 PCWSTR(label.as_ptr()),
             );
         }
+
+        let Ok(scp_menu) = CreatePopupMenu() else { return };
+        append_host_items(scp_menu, current, scp);
+
+        let scp_active = current == AutoCopyFormat::Scp && scp.target.is_some();
+        let label = crate::win::wide("SCP command to");
+        let flags = MF_POPUP | if scp_active { MF_CHECKED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(menu, flags, scp_menu.0 as usize, PCWSTR(label.as_ptr()));
+    }
+}
+
+/// The SSH hosts (or why there are none), each checked if it is the current SCP target.
+fn append_host_items(menu: HMENU, current: AutoCopyFormat, scp: &ScpMenuState) {
+    unsafe {
+        match &scp.ssh {
+            SshMenu::NeedsAccess => {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    ID_SSH_LOAD as usize,
+                    w!("Read hosts from ~/.ssh/config…"),
+                );
+            }
+            SshMenu::Note(note) => {
+                let label = crate::win::wide(note);
+                let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(label.as_ptr()));
+            }
+            SshMenu::Hosts(hosts) => {
+                for (index, host) in hosts.iter().take(MAX_HOSTS).enumerate() {
+                    let checked = current == AutoCopyFormat::Scp
+                        && scp.target.as_deref() == Some(host.alias.as_str());
+                    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+                    // `&` would underline the next letter in a menu.
+                    let label = crate::win::wide(&host.menu_label().replace('&', "&&"));
+                    let _ = AppendMenuW(
+                        menu,
+                        flags,
+                        (ID_SCP_HOST_BASE + index as u32) as usize,
+                        PCWSTR(label.as_ptr()),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A menu of SSH hosts alone, shown right after the user allows reading ~/.ssh/config.
+pub fn show_host_picker(hwnd: HWND, scp: &ScpMenuState) -> u32 {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return 0 };
+        append_host_items(menu, AutoCopyFormat::Scp, scp);
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            Some(0),
+            hwnd,
+            None,
+        )
+        .0 as u32;
+        let _ = DestroyMenu(menu);
+        cmd
+    }
+}
+
+pub fn show_format_menu(
+    hwnd: HWND,
+    x: i32,
+    y: i32,
+    current: AutoCopyFormat,
+    scp: &ScpMenuState,
+) -> u32 {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return 0 };
+        append_format_items(menu, current, scp);
         let _ = SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenu(
             menu,
@@ -179,14 +280,36 @@ pub fn show_format_menu(hwnd: HWND, x: i32, y: i32, current: AutoCopyFormat) -> 
     }
 }
 
-pub fn show_card_menu(hwnd: HWND, x: i32, y: i32) -> u32 {
+pub fn show_card_menu(hwnd: HWND, x: i32, y: i32, scp_target: Option<&str>) -> u32 {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return 0 };
-        let _ = AppendMenuW(menu, MF_STRING, 2001, w!("Copy data URI"));
-        let _ = AppendMenuW(menu, MF_STRING, 2002, w!("Copy raw base64"));
-        let _ = AppendMenuW(menu, MF_STRING, 2003, w!("Copy SSH snippet"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_DATA as usize, w!("Copy data URI"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_RAW as usize, w!("Copy raw base64"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CARD_COPY_SSH as usize, w!("Copy SSH snippet"));
+        match scp_target {
+            Some(target) => {
+                let label = crate::win::wide(&format!(
+                    "Copy SCP command to {}",
+                    target.replace('&', "&&")
+                ));
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    ID_CARD_COPY_SCP as usize,
+                    PCWSTR(label.as_ptr()),
+                );
+            }
+            None => {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING | MF_GRAYED,
+                    0,
+                    w!("Copy SCP command (pick a target in Auto-copy)"),
+                );
+            }
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, 2004, w!("Delete"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CARD_DELETE as usize, w!("Delete"));
         let _ = SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenu(
             menu,
