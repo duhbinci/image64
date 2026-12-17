@@ -28,10 +28,11 @@ use windows::core::w;
 const CLASS_NAME: windows::core::PCWSTR = w!("Image64TrayHistory");
 const WM_REFRESH: u32 = WM_REFRESH_HISTORY;
 
-const ID_COPY_DATA: u32 = 2001;
-const ID_COPY_RAW: u32 = 2002;
-const ID_COPY_SSH: u32 = 2003;
-const ID_DELETE: u32 = 2004;
+use crate::tray::{
+    ID_CARD_COPY_DATA as ID_COPY_DATA, ID_CARD_COPY_RAW as ID_COPY_RAW,
+    ID_CARD_COPY_SCP as ID_COPY_SCP, ID_CARD_COPY_SSH as ID_COPY_SSH,
+    ID_CARD_DELETE as ID_DELETE,
+};
 
 pub struct UiFonts {
     title: HFONT,
@@ -445,8 +446,8 @@ pub fn copy_selected_as(app: &mut App, format: AutoCopyFormat) {
     }
 }
 
-pub fn show_context_menu(hwnd: HWND, x: i32, y: i32) -> u32 {
-    tray::show_card_menu(hwnd, x, y)
+pub fn show_context_menu(hwnd: HWND, x: i32, y: i32, scp_target: Option<&str>) -> u32 {
+    tray::show_card_menu(hwnd, x, y, scp_target)
 }
 
 pub fn handle_context_command(app: &mut App, command: u32) {
@@ -454,6 +455,7 @@ pub fn handle_context_command(app: &mut App, command: u32) {
         ID_COPY_DATA => copy_selected_as(app, AutoCopyFormat::DataUri),
         ID_COPY_RAW => copy_selected_as(app, AutoCopyFormat::RawBase64),
         ID_COPY_SSH => copy_selected_as(app, AutoCopyFormat::SshSnippet),
+        ID_COPY_SCP => copy_selected_as(app, AutoCopyFormat::Scp),
         ID_DELETE => delete_selected(app),
         _ => {}
     }
@@ -529,17 +531,15 @@ unsafe extern "system" fn history_wndproc(
                 Some(HistoryAction::AutoMenu) => {
                     let state = crate::with_app(|app| {
                         let l = layout(app);
-                        (app.settings.auto_copy_format, l.auto_btn)
+                        (app.settings.auto_copy_format, l.auto_btn, app.scp_menu_state())
                     });
-                    if let Some((format, btn)) = state {
+                    if let Some((format, btn, scp)) = state {
                         let mut pt = POINT { x: btn.left, y: btn.bottom };
                         unsafe {
                             let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
                         }
-                        let command = tray::show_format_menu(hwnd, pt.x, pt.y, format);
-                        if let Some(format) = tray::format_from_id(command) {
-                            crate::with_app(|app| app.set_auto_copy(format));
-                        }
+                        let command = tray::show_format_menu(hwnd, pt.x, pt.y, format, &scp);
+                        crate::app::dispatch_command(hwnd, command);
                     }
                 }
                 Some(HistoryAction::Copy(index)) => {
@@ -586,7 +586,9 @@ unsafe extern "system" fn history_wndproc(
                 unsafe {
                     let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
                 }
-                let command = show_context_menu(hwnd, pt.x, pt.y);
+                let target = crate::with_app(|app| app.settings.scp_target().map(str::to_string))
+                    .flatten();
+                let command = show_context_menu(hwnd, pt.x, pt.y, target.as_deref());
                 crate::with_app(|app| handle_context_command(app, command));
             }
             LRESULT(0)
@@ -704,10 +706,7 @@ fn draw(hdc: HDC, app: &mut App) {
     draw_pill(
         hdc,
         l.auto_btn,
-        &format!(
-            "Auto-copy: {}  ▾",
-            app.settings.auto_copy_format.short_label()
-        ),
+        &format!("Auto-copy: {}  ▾", app.settings.auto_copy_label()),
         app.fonts.pill,
         app.ui.hover_auto,
     );
@@ -740,7 +739,7 @@ fn draw_pill(hdc: HDC, rect: RECT, label: &str, font: HFONT, hover: bool) {
         rect,
         font,
         text_primary(),
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
 }
 
@@ -863,6 +862,7 @@ fn draw_list(hdc: HDC, app: &mut App, l: &Layout) {
     }
 
     let display_format = app.settings.auto_copy_format.display_format();
+    let scp_target = app.settings.scp_target();
     for (index, entry) in app.history.entries.iter().enumerate() {
         let top = l.list.top + index as i32 * (l.card_h + l.gap) - app.ui.scroll;
         if top + l.card_h <= l.list.top || top >= l.list.bottom {
@@ -897,7 +897,7 @@ fn draw_list(hdc: HDC, app: &mut App, l: &Layout) {
             DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX,
         );
 
-        let text = entry.preview_text(display_format).replace('\n', " ");
+        let text = entry.preview_text(display_format, scp_target).replace('\n', " ");
         let chars_per_line = 58;
         let max_lines = 3;
         let mut offset = 0;

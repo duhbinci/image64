@@ -19,8 +19,13 @@ Built with Rust and native Win32: no .NET runtime, no WebView, about 10–20 MB 
   - **Raw base64**: the base64 payload only
   - **SSH snippet**: `base64 -d > screenshot.png <<'EOF' ... EOF`, which recreates the PNG on the remote machine. Paste it
     into the SSH session, then tell the agent to look at `screenshot.png`.
+  - **SCP command to a host**: `scp "C:\Users\you\AppData\Local\Image64Tray\history\<time>.png" devbox:screenshot-<time>.png`.
+    Paste it into a local PowerShell or cmd window to copy the saved PNG straight to the remote machine's home folder,
+    with no base64 step. The hosts come from your `~/.ssh/config` (`%USERPROFILE%\.ssh\config`, including files it
+    `Include`s); the app asks once before reading it, and only looks at `Host`, `HostName`, `User` and `Port`. Pick the
+    host under **Auto-copy → SCP command to**.
   - **Off**: keep the screenshot on the clipboard, just add it to history.
-- Per-card context menu to copy any format or delete; double-click a card or click its copy icon to copy the selected
+- Per-card context menu to copy any format (including the SCP command for the chosen host) or delete; double-click a card or click its copy icon to copy the selected
   format.
 - Tray menu: open history, pause capture, choose auto-copy format, open history folder, exit.
 - Settings persist in `%LOCALAPPDATA%\Image64Tray\settings.json`.

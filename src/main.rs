@@ -4,6 +4,7 @@ mod app;
 mod clipboard;
 mod history;
 mod settings;
+mod ssh_config;
 mod tray;
 mod ui;
 mod win;
