@@ -6,8 +6,10 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, HPEN, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID, RoundRect,
     SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, HICON, IDI_APPLICATION, IMAGE_FLAGS, LoadIconW,
+    CreateIconFromResourceEx, GetSystemMetrics, HICON, IDI_APPLICATION, IMAGE_FLAGS, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadIconW, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
 };
 use windows::core::PCWSTR;
 
@@ -24,7 +26,36 @@ pub fn copy_wide(dst: &mut [u16], s: &str) {
     dst[n] = 0;
 }
 
+/// Big icon for windows, Alt+Tab and the taskbar.
 pub fn app_icon() -> HICON {
+    unsafe { resource_icon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)) }
+        .unwrap_or_else(bundled_icon)
+}
+
+/// Small icon for the notification area, picked at the size Windows asks for.
+pub fn small_icon() -> HICON {
+    unsafe { resource_icon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) }
+        .unwrap_or_else(bundled_icon)
+}
+
+/// The icon build.rs embeds as resource 1, at the closest size the .ico has.
+unsafe fn resource_icon(cx: i32, cy: i32) -> Option<HICON> {
+    unsafe {
+        let module = GetModuleHandleW(None).ok()?;
+        let handle = LoadImageW(
+            Some(module.into()),
+            PCWSTR(std::ptr::without_provenance(1)),
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()?;
+        Some(HICON(handle.0))
+    }
+}
+
+fn bundled_icon() -> HICON {
     unsafe {
         if ICON_ICO.len() >= 22 {
             let size = u32::from_le_bytes(ICON_ICO[14..18].try_into().unwrap()) as usize;

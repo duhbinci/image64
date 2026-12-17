@@ -77,7 +77,8 @@ impl App {
             )?;
 
             let _ = AddClipboardFormatListener(hwnd);
-            let tray = Tray::new(hwnd, icon);
+            let tray = Tray::new(hwnd, win::small_icon());
+            crate::autostart::refresh_path();
             let settings = Settings::load();
             let history = HistoryStore::load();
             let fonts = UiFonts::new(dpi);
@@ -312,6 +313,17 @@ impl App {
                 );
             }
             tray::ID_OPEN_FOLDER => win::open_folder(&self.history.folder),
+            tray::ID_START_AT_LOGIN => {
+                let enable = !crate::autostart::is_enabled();
+                let message = if !crate::autostart::set_enabled(enable) {
+                    "Could not change the start at login setting."
+                } else if enable {
+                    "Image64 Tray will start when you sign in."
+                } else {
+                    "Image64 Tray won't start when you sign in."
+                };
+                self.tray.notify("Image64 Tray", message);
+            }
             tray::ID_EXIT => unsafe { PostQuitMessage(0) },
             _ => {}
         }
@@ -407,7 +419,8 @@ unsafe extern "system" fn message_wndproc(
                     (app.paused, app.settings.auto_copy_format, app.scp_menu_state())
                 });
                 if let Some((paused, format, scp)) = state {
-                    tray::show_menu(hwnd, paused, format, &scp);
+                    let login = crate::autostart::is_enabled();
+                    tray::show_menu(hwnd, paused, login, format, &scp);
                 }
             }
             LRESULT(0)

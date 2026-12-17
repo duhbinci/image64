@@ -19,6 +19,7 @@ pub const ID_OPEN_HISTORY: u32 = 1001;
 pub const ID_PAUSE: u32 = 1002;
 pub const ID_OPEN_FOLDER: u32 = 1003;
 pub const ID_EXIT: u32 = 1004;
+pub const ID_START_AT_LOGIN: u32 = 1005;
 
 pub const ID_AUTO_OFF: u32 = 1100;
 pub const ID_AUTO_DATA_URI: u32 = 1101;
@@ -117,7 +118,13 @@ pub fn format_from_id(id: u32) -> Option<AutoCopyFormat> {
     }
 }
 
-pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat, scp: &ScpMenuState) {
+pub fn show_menu(
+    hwnd: HWND,
+    paused: bool,
+    start_at_login: bool,
+    current: AutoCopyFormat,
+    scp: &ScpMenuState,
+) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
 
@@ -139,6 +146,8 @@ pub fn show_menu(hwnd: HWND, paused: bool, current: AutoCopyFormat, scp: &ScpMen
 
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_FOLDER as usize, w!("Open history folder"));
+        let login_flags = MF_STRING | if start_at_login { MF_CHECKED } else { MF_UNCHECKED };
+        let _ = AppendMenuW(menu, login_flags, ID_START_AT_LOGIN as usize, w!("Start at login"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_EXIT as usize, w!("Exit"));
 
