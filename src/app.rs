@@ -403,7 +403,7 @@ impl App {
                         self.settings.remote_dir()
                     ),
                     (true, None) => "Pick an SSH host to start uploading.".to_string(),
-                    (false, _) => "SSH copies the scp command again.".to_string(),
+                    (false, _) => "Auto upload is off. SSH copies the scp command again.".to_string(),
                 };
                 self.tray.notify("Image64 Tray", &message);
             }

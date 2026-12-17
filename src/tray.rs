@@ -252,7 +252,7 @@ fn append_upload_items(menu: HMENU, scp: &ScpMenuState) {
             menu,
             flags,
             ID_SSH_UPLOAD as usize,
-            w!("Upload the file and copy its remote path"),
+            w!("Auto upload (copies the remote path)"),
         );
         let label = crate::win::wide(&format!(
             "Remote folder: {}…",
