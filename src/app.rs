@@ -80,9 +80,10 @@ impl App {
             )?;
 
             let _ = AddClipboardFormatListener(hwnd);
-            let tray = Tray::new(hwnd, win::small_icon());
+            let mut tray = Tray::new(hwnd, win::small_icon());
             crate::autostart::refresh_path();
             let settings = Settings::load();
+            tray.set_tip(&settings.tray_tip());
             let history = HistoryStore::load();
             let fonts = UiFonts::new(dpi);
 
@@ -201,6 +202,7 @@ impl App {
         self.settings.auto_copy_format = format;
         self.settings.save();
         self.ui.status = format!("Auto-copy: {}", self.settings.auto_copy_label());
+        self.tray.set_tip(&self.settings.tray_tip());
         self.invalidate_history();
     }
 
@@ -292,6 +294,7 @@ impl App {
         self.settings.remote_dir = Some(dir.clone());
         self.settings.save();
         self.ui.status = format!("Uploads go to {dir}");
+        self.tray.set_tip(&self.settings.tray_tip());
         self.invalidate_history();
     }
 
@@ -396,10 +399,11 @@ impl App {
                     self.set_auto_copy(AutoCopyFormat::Scp);
                 } else {
                     self.settings.save();
+                    self.tray.set_tip(&self.settings.tray_tip());
                 }
                 let message = match (self.settings.ssh_upload, self.settings.scp_target()) {
                     (true, Some(host)) => format!(
-                        "Screenshots will be uploaded to {host}:{} and the path copied.",
+                        "Auto upload is on. Every new screenshot goes to {host}:{} and its path is copied.",
                         self.settings.remote_dir()
                     ),
                     (true, None) => "Pick an SSH host to start uploading.".to_string(),
@@ -439,7 +443,45 @@ pub fn dispatch_command(hwnd: HWND, id: u32) {
         ask_remote_dir();
         return;
     }
+    if id == tray::ID_SSH_UPLOAD && !confirm_auto_upload() {
+        return;
+    }
     crate::with_app(|app| app.handle_command(id));
+}
+
+/// Before auto upload is turned on, says plainly that every screenshot from now on leaves
+/// this PC, and asks. Turning it off needs no question.
+fn confirm_auto_upload() -> bool {
+    let Some((on, target, dir)) = crate::with_app(|app| {
+        (
+            app.settings.ssh_upload,
+            app.settings.scp_target().map(str::to_string),
+            app.settings.remote_dir(),
+        )
+    }) else {
+        return false;
+    };
+    if on {
+        return true;
+    }
+    let place = match &target {
+        Some(host) => format!("{host}:{dir}"),
+        None => format!("the SSH host you pick, in {dir}"),
+    };
+    let text = crate::win::wide(&format!(
+        "Turn on auto upload?\n\nFrom now on, every screenshot you copy is uploaded \
+         automatically to {place}, and its remote path replaces the screenshot on your \
+         clipboard.\n\nYou can turn it off again in the same menu."
+    ));
+    let answer = unsafe {
+        MessageBoxW(
+            None,
+            windows::core::PCWSTR(text.as_ptr()),
+            w!("Image64 – auto upload"),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    };
+    answer == IDYES
 }
 
 /// Asks once whether the app may read ~/.ssh/config, then offers the hosts it lists.

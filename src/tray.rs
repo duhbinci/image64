@@ -85,6 +85,17 @@ impl Tray {
         Self { nid }
     }
 
+    /// Changes the text shown when hovering the tray icon.
+    pub fn set_tip(&mut self, text: &str) {
+        self.nid.szTip = [0; 128];
+        crate::win::copy_wide(&mut self.nid.szTip, text);
+        self.nid.uFlags = NIF_TIP;
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &self.nid);
+        }
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    }
+
     pub fn notify(&mut self, title: &str, text: &str) {
         crate::win::copy_wide(&mut self.nid.szInfoTitle, title);
         crate::win::copy_wide(&mut self.nid.szInfo, text);
