@@ -1,5 +1,10 @@
 name: Build
 
+# Builds every PR. A pull_request run checks out the PR merged into master, so the
+# code it builds is what master will hold after the merge. The exe is uploaded under
+# the git tree hash of that code, and the Release workflow reuses it instead of
+# building again.
+
 on:
   pull_request:
 
@@ -11,6 +16,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Build
         run: cargo build --release --locked
+
+      - name: Name the build after its code
+        id: tree
+        shell: pwsh
+        run: |
+          $tree = git rev-parse 'HEAD^{tree}'
+          "tree=$tree" >> $env:GITHUB_OUTPUT
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ steps.tree.outputs.tree }}
+          path: target/release/image64-tray.exe
+          if-no-files-found: error
